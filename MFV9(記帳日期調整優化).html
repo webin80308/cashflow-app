@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>動態財務核心系統 V9 彈性記帳版</title>
+    <style>
+        :root {
+            --bg: #050505; --card: #161618; --green: #00ff88;
+            --cyan: #00d4ff; --red: #ff4d4d; --orange: #ff8e4d;
+            --purple: #bf5af2; --text: #ffffff;
+        }
+        body { background: var(--bg); color: var(--text); font-family: sans-serif; margin: 0; padding-bottom: 80px; overflow-x: hidden; }
+        .page { display: none; padding: 20px; max-width: 450px; margin: auto; }
+        .page.active { display: block; }
+        
+        .nav { position: fixed; bottom: 0; width: 100%; background: #111; display: flex; border-top: 1px solid #333; z-index: 999; }
+        .nav-item { flex: 1; text-align: center; padding: 18px 10px; font-size: 0.85rem; color: #666; cursor: pointer; transition: 0.3s; }
+        .nav-item.active { color: var(--green); font-weight: bold; background: rgba(0, 255, 136, 0.05); }
+        
+        .card { background: var(--card); padding: 20px; border-radius: 20px; border: 1px solid #333; margin-bottom: 15px; position: relative; }
+        
+        .balance-container { position: relative; text-align: center; padding: 10px 0; }
+        #balance { font-size: 2.8rem; font-family: monospace; color: var(--green); font-weight: bold; }
+        @keyframes floatUp { 0% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(-50px); opacity: 0; } }
+        .float-text { position: absolute; left: 50%; transform: translateX(-50%); font-weight: bold; font-size: 1.5rem; pointer-events: none; animation: floatUp 1s ease-out forwards; }
+
+        .section-title { font-size: 0.7rem; color: #888; margin-bottom: 8px; letter-spacing: 1px; }
+        .progress-container { height: 12px; background: #222; border-radius: 6px; display: flex; overflow: hidden; margin-bottom: 5px; border: 1px solid #333; }
+        .bar { height: 100%; transition: width 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+        .bar-labels { font-size: 0.65rem; color: #aaa; display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 15px; }
+        .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 4px; }
+
+        .input-group { margin-bottom: 15px; }
+        label { display: block; font-size: 0.75rem; color: #888; margin-bottom: 5px; }
+        input, select { width: 100%; background: #222; border: 1px solid #444; color: white; padding: 10px; border-radius: 8px; box-sizing: border-box; color-scheme: dark; }
+        button { cursor: pointer; transition: 0.2s; }
+        button:active { transform: scale(0.98); }
+        .btn-green { background: var(--green); color: black; border: none; font-weight: bold; padding: 12px; border-radius: 12px; }
+        .btn-red { background: var(--red); color: white; border: none; font-weight: bold; padding: 12px; border-radius: 12px; }
+        
+        .cat-tag { background:#333; padding:6px 12px; border-radius:15px; font-size:0.75rem; display:inline-block; margin: 0 5px 8px 0; border: 1px solid #444; }
+        .cat-del { color:var(--red); cursor:pointer; margin-left:8px; font-weight:bold; }
+
+        .record-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+        .record-table th { text-align: left; color: #666; border-bottom: 1px solid #333; padding: 10px 5px; }
+        .record-table td { padding: 12px 5px; border-bottom: 1px solid #222; vertical-align: top; }
+        .inline-edit { font-size:0.75rem; padding:4px; background:#111; border:1px solid #444; color:white; border-radius:4px; width: 100%; }
+
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 1000; justify-content: center; align-items: center; }
+        .modal-content { background: #222; padding: 25px; border-radius: 24px; width: 85%; max-width: 320px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+    </style>
+</head>
+<body>
+
+    <div id="modal-add" class="modal">
+        <div class="modal-content">
+            <h3 id="modal-title" style="margin-top: 0;">項目登錄</h3>
+            <div class="input-group"><label>收支日期 (可回溯補記)</label><input type="date" id="modal-date"></div>
+            <div class="input-group"><label>分類</label><select id="modal-cat"></select></div>
+            <div class="input-group"><label>項目名稱</label><input type="text" id="modal-name" placeholder="輸入名稱"></div>
+            <div class="input-group"><label>金額</label><input type="number" id="modal-amt" placeholder="輸入數字"></div>
+            <button class="btn-green" id="submit-btn" style="width:100%; margin-top:10px" onclick="submitModal()">確認</button>
+            <button onclick="closeModal()" style="width:100%; background:transparent; border:none; color:#888; margin-top:10px; padding:10px;">取消</button>
+        </div>
+    </div>
+
+    <div id="page-main" class="page active">
+        <div class="card">
+            <div class="balance-container" id="bal-container"><div id="balance">0.000</div></div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <button class="btn-green" onclick="openModal('in')">＋ 收入項目</button>
+                <button class="btn-red" onclick="openModal('out')">－ 支出項目</button>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px;">
+                <button id="quick-in-btn" onclick="quickAdd('in')" style="background: #222; color: #00ff88; border: 1px solid #333; padding: 10px; border-radius: 10px; font-weight:bold;">快速 +</button>
+                <button id="quick-out-btn" onclick="quickAdd('out')" style="background: #222; color: #ff4d4d; border: 1px solid #333; padding: 10px; border-radius: 10px; font-weight:bold;">快速 -</button>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="section-title">本期收入組成 (Total Income)</div>
+            <div class="progress-container" id="income-bars"></div>
+            <div id="income-labels" class="bar-labels"></div>
+
+            <div class="section-title">本期支出與留存 (Flow Analysis)</div>
+            <div class="progress-container" id="expense-bars"></div>
+            <div id="expense-labels" class="bar-labels"></div>
+        </div>
+    </div>
+
+    <div id="page-settings" class="page">
+        <h3>基本設定</h3>
+        <div class="card">
+            <div class="input-group"><label>計算起始日</label><input type="date" id="set-date" onchange="updateSettings()"></div>
+            <div class="input-group"><label>固定月薪</label><input type="number" id="set-income" onchange="updateSettings()"></div>
+            <div style="display: flex; gap:10px; margin-bottom:15px">
+                <div style="flex:1"><label>固定房貸</label><input type="number" id="set-mortgage" onchange="updateSettings()"></div>
+                <div style="flex:1"><label>固定車貸</label><input type="number" id="set-car" onchange="updateSettings()"></div>
+            </div>
+            <div style="display: flex; gap:10px">
+                <div style="flex:1"><label>快速收入額度</label><input type="number" id="set-quick-in" onchange="updateSettings()"></div>
+                <div style="flex:1"><label>快速支出額度</label><input type="number" id="set-quick-out" onchange="updateSettings()"></div>
+            </div>
+        </div>
+        
+        <h3>收入分類設定</h3>
+        <div class="card">
+            <div style="display:flex; gap:5px; margin-bottom:15px">
+                <input type="text" id="new-cat-in" style="flex:1" placeholder="新增收入標籤">
+                <button class="btn-green" style="padding:10px 15px;" onclick="addCategory('in')">新增</button>
+            </div>
+            <div id="cat-list-in"></div>
+        </div>
+
+        <h3>支出分類設定</h3>
+        <div class="card">
+            <div style="display:flex; gap:5px; margin-bottom:15px">
+                <input type="text" id="new-cat-out" style="flex:1" placeholder="新增支出標籤">
+                <button class="btn-red" style="padding:10px 15px;" onclick="addCategory('out')">新增</button>
+            </div>
+            <div id="cat-list-out"></div>
+        </div>
+    </div>
+
+    <div id="page-records" class="page">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <h3 style="margin:0;">收支明細</h3>
+            <button class="btn-green" style="font-size:0.75rem; padding:8px 15px; border-radius:8px" onclick="exportCSV()">匯出 CSV</button>
+        </div>
+        <div class="card" style="padding:10px; overflow-x:auto">
+            <table class="record-table">
+                <thead><tr><th width="30%">收支日期</th><th width="25%">名稱</th><th width="25%">分類</th><th width="20%" style="text-align:right">金額</th></tr></thead>
+                <tbody id="record-tbody"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="nav">
+        <div class="nav-item active" onclick="showPage('page-main', this)">儀表板</div>
+        <div class="nav-item" onclick="showPage('page-settings', this)">設定</div>
+        <div class="nav-item" onclick="showPage('page-records', this)">歷史</div>
+    </div>
+
+    <script>
+        const defaultState = {
+            income: 50000, mortgage: 17000, carLoan: 16000,
+            quickIn: 500, quickOut: 100, startDate: "",
+            catIn: ["薪資", "獎金", "投資", "兼職", "其他"],
+            catOut: ["飲食", "交通", "生活", "醫療", "娛樂", "其他"],
+            records: [], manualIn: 0, manualOut: 0
+        };
+
+        let state = JSON.parse(JSON.stringify(defaultState));
+        let currentModalMode = 'in';
+
+        window.onload = function() {
+            try {
+                // 自動從 V8_fix 繼承或讀取 V9 檔案
+                const saved = localStorage.getItem('finance_v9') || localStorage.getItem('finance_v8_fix');
+                if(saved) {
+                    const parsed = JSON.parse(saved);
+                    state = { ...state, ...parsed };
+                    
+                    // 資料庫轉換：將舊紀錄補上 transDate 和 recordTime
+                    state.records.forEach(r => {
+                        if (!r.transDate) {
+                            r.transDate = new Date().toISOString().split('T')[0]; // 若無日期暫時給今日
+                            r.recordTime = r.time || new Date().toLocaleString(); // 保留舊的時間戳記
+                        }
+                    });
+                }
+            } catch(e) { console.error("讀取失敗，啟用預設", e); }
+
+            const d = new Date();
+            if(!state.startDate) state.startDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+            
+            syncUI(); renderCategories(); renderBars(); renderRecords(); requestAnimationFrame(tick);
+        };
+
+        function showPage(pageId, navEl) {
+            document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+            document.getElementById(pageId).classList.add('active');
+            document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+            navEl.classList.add('active');
+        }
+
+        function syncUI() {
+            document.getElementById('set-income').value = state.income;
+            document.getElementById('set-mortgage').value = state.mortgage;
+            document.getElementById('set-car').value = state.carLoan;
+            document.getElementById('set-date').value = state.startDate;
+            document.getElementById('set-quick-in').value = state.quickIn;
+            document.getElementById('set-quick-out').value = state.quickOut;
+            document.getElementById('quick-in-btn').innerText = `快速 +${state.quickIn}`;
+            document.getElementById('quick-out-btn').innerText = `快速 -${state.quickOut}`;
+        }
+
+        function updateSettings() {
+            state.income = parseFloat(document.getElementById('set-income').value) || 0;
+            state.mortgage = parseFloat(document.getElementById('set-mortgage').value) || 0;
+            state.carLoan = parseFloat(document.getElementById('set-car').value) || 0;
+            state.quickIn = parseFloat(document.getElementById('set-quick-in').value) || 0;
+            state.quickOut = parseFloat(document.getElementById('set-quick-out').value) || 0;
+            state.startDate = document.getElementById('set-date').value;
+            syncUI(); renderBars(); save();
+        }
+
+        function addCategory(type) {
+            const inputId = type === 'in' ? 'new-cat-in' : 'new-cat-out';
+            const val = document.getElementById(inputId).value.trim();
+            const list = type === 'in' ? state.catIn : state.catOut;
+            if(val && !list.includes(val)) { list.push(val); document.getElementById(inputId).value = ""; renderCategories(); save(); }
+        }
+
+        function deleteCategory(type, cat) {
+            if(type === 'in') state.catIn = state.catIn.filter(c => c !== cat);
+            else state.catOut = state.catOut.filter(c => c !== cat);
+            renderCategories(); save();
+        }
+
+        function renderCategories() {
+            document.getElementById('cat-list-in').innerHTML = state.catIn.map(c => `<span class="cat-tag">${c}<span class="cat-del" onclick="deleteCategory('in', '${c}')">×</span></span>`).join('');
+            document.getElementById('cat-list-out').innerHTML = state.catOut.map(c => `<span class="cat-tag">${c}<span class="cat-del" onclick="deleteCategory('out', '${c}')">×</span></span>`).join('');
+        }
+
+        function openModal(mode) {
+            currentModalMode = mode;
+            const btn = document.getElementById('submit-btn');
+            btn.style.background = mode === 'in' ? 'var(--green)' : 'var(--red)';
+            btn.style.color = mode === 'in' ? 'black' : 'white';
+            document.getElementById('modal-title').innerText = mode === 'in' ? '新增收入項目' : '新增支出項目';
+            
+            // 預設日期為今天
+            document.getElementById('modal-date').value = new Date().toISOString().split('T')[0];
+            
+            const catSelect = document.getElementById('modal-cat');
+            catSelect.innerHTML = (mode === 'in' ? state.catIn : state.catOut).map(c => `<option value="${c}">${c}</option>`).join('');
+            document.getElementById('modal-add').style.display = 'flex';
+        }
+
+        function closeModal() { document.getElementById('modal-add').style.display = 'none'; }
+
+        function submitModal() {
+            const transDate = document.getElementById('modal-date').value;
+            const name = document.getElementById('modal-name').value || "未命名";
+            const cat = document.getElementById('modal-cat').value;
+            let amt = parseFloat(document.getElementById('modal-amt').value) || 0;
+            if(currentModalMode === 'out') amt = -Math.abs(amt);
+            
+            addEntry(name, cat, amt, transDate);
+            closeModal();
+            document.getElementById('modal-name').value = "";
+            document.getElementById('modal-amt').value = "";
+        }
+
+        function quickAdd(mode) {
+            const amt = mode === 'in' ? state.quickIn : -state.quickOut;
+            const cat = mode === 'in' ? (state.catIn.includes("其他") ? "其他" : state.catIn[0]) : (state.catOut.includes("飲食") ? "飲食" : state.catOut[0]);
+            const transDate = new Date().toISOString().split('T')[0];
+            addEntry(mode === 'in' ? "快速收入" : "快速支出", cat, amt, transDate);
+        }
+
+        function addEntry(name, cat, amt, transDate) {
+            const rTime = new Date().toLocaleString(); // 實際記錄下來的時間
+            state.records.unshift({ id: Date.now(), transDate, recordTime: rTime, name, cat, amt });
+            if (amt > 0) state.manualIn += amt; else state.manualOut += Math.abs(amt);
+            triggerFloat(amt); renderBars(); renderRecords(); save();
+        }
+
+        function triggerFloat(amt) {
+            const container = document.getElementById('bal-container');
+            const el = document.createElement('div');
+            el.className = 'float-text';
+            el.innerText = (amt >= 0 ? '+' : '') + amt;
+            el.style.color = amt >= 0 ? 'var(--green)' : 'var(--red)';
+            container.appendChild(el);
+            setTimeout(() => el.remove(), 1000);
+        }
+
+        // --- 紀錄清單與行內編輯 ---
+        function updateRecordDate(id, newDate) {
+            const rec = state.records.find(r => r.id === id);
+            if(rec) { rec.transDate = newDate; save(); }
+        }
+
+        function updateRecordCat(id, newCat) {
+            const rec = state.records.find(r => r.id === id);
+            if(rec) { rec.cat = newCat; save(); }
+        }
+
+        function renderRecords() {
+            const tbody = document.getElementById('record-tbody');
+            tbody.innerHTML = state.records.map(r => {
+                const catList = r.amt >= 0 ? state.catIn : state.catOut;
+                const selectHTML = `
+                    <select class="inline-edit" onchange="updateRecordCat(${r.id}, this.value)">
+                        ${catList.map(c => `<option value="${c}" ${r.cat === c ? 'selected' : ''}>${c}</option>`).join('')}
+                    </select>`;
+                const dateInputHTML = `
+                    <input type="date" class="inline-edit" style="width:110px;" value="${r.transDate}" onchange="updateRecordDate(${r.id}, this.value)">
+                    <div style="font-size:0.55rem; color:#555; margin-top:3px;">建檔: ${r.recordTime}</div>`;
+                
+                return `<tr>
+                    <td>${dateInputHTML}</td>
+                    <td>${r.name}</td>
+                    <td>${selectHTML}</td>
+                    <td style="color:${r.amt >= 0 ? 'var(--green)' : 'var(--red)'}; text-align:right; font-weight:bold; font-family:monospace; font-size:1.1rem;">
+                        ${r.amt >= 0 ? '+' : ''}${r.amt}
+                    </td>
+                </tr>`;
+            }).join('');
+        }
+
+        function exportCSV() {
+            let csv = "收支日期,建檔時間,名稱,分類,金額\n";
+            state.records.forEach(r => { csv += `${r.transDate},${r.recordTime},${r.name},${r.cat},${r.amt}\n`; });
+            const blob = new Blob(["\ufeff" + csv], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+            link.setAttribute("download", "記帳紀錄_含日期.csv");
+            link.click();
+        }
+
+        function renderBars() {
+            const totalIn = state.income + state.manualIn || 1; 
+            const fixInP = (state.income / totalIn * 100);
+            const extraInP = (state.manualIn / totalIn * 100);
+            document.getElementById('income-bars').innerHTML = `
+                <div class="bar" style="background:var(--green); width:${fixInP}%"></div>
+                <div class="bar" style="background:var(--cyan); width:${extraInP}%"></div>`;
+            document.getElementById('income-labels').innerHTML = `
+                <span><i class="dot" style="background:var(--green)"></i>固定月薪 ${fixInP.toFixed(1)}%</span>
+                <span><i class="dot" style="background:var(--cyan)"></i>額外收入 ${extraInP.toFixed(1)}%</span>`;
+
+            const mP = (state.mortgage / totalIn * 100);
+            const cP = (state.carLoan / totalIn * 100);
+            const extraOutP = (state.manualOut / totalIn * 100);
+            const remainP = Math.max(0, 100 - mP - cP - extraOutP);
+            document.getElementById('expense-bars').innerHTML = `
+                <div class="bar" style="background:var(--red); width:${mP}%"></div>
+                <div class="bar" style="background:var(--orange); width:${cP}%"></div>
+                <div class="bar" style="background:var(--purple); width:${extraOutP}%"></div>
+                <div class="bar" style="background:#444; width:${remainP}%"></div>`;
+            document.getElementById('expense-labels').innerHTML = `
+                <span><i class="dot" style="background:var(--red)"></i>房貸 ${mP.toFixed(1)}%</span>
+                <span><i class="dot" style="background:var(--orange)"></i>車貸 ${cP.toFixed(1)}%</span>
+                <span><i class="dot" style="background:var(--purple)"></i>額外支出 ${extraOutP.toFixed(1)}%</span>
+                <span><i class="dot" style="background:#444"></i>剩餘留存 ${remainP.toFixed(1)}%</span>`;
+        }
+
+        function tick() {
+            const start = new Date(state.startDate + "T00:00:00").getTime();
+            if(isNaN(start)) { requestAnimationFrame(tick); return; } 
+            
+            const elapsed = (Date.now() - start) / 1000;
+            const netR = (state.income - state.mortgage - state.carLoan) / (30 * 24 * 3600);
+            document.getElementById('balance').innerText = ((netR * elapsed) + (state.manualIn - state.manualOut)).toFixed(3);
+            requestAnimationFrame(tick);
+        }
+
+        function save() { localStorage.setItem('finance_v9', JSON.stringify(state)); }
+    </script>
+</body>
+</html>
